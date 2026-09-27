@@ -1,0 +1,7 @@
+"use client";
+import Link from "next/link";
+import {useEffect,useState} from "react";
+import {AlertCircle,CheckCircle2,LoaderCircle,MailCheck} from "lucide-react";
+import {AuthCard} from "@/components/AuthCard";
+import {useI18n} from "@/lib/i18n";
+export default function VerifyEmailPage(){const {t}=useI18n();const [state,setState]=useState<"loading"|"success"|"error">("loading");useEffect(()=>{const token=new URLSearchParams(window.location.search).get("token");if(!token){setState("error");return}fetch("/api/backend/auth/email/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})}).then(r=>setState(r.ok?"success":"error")).catch(()=>setState("error"))},[]);return <AuthCard><div className="py-8 text-center">{state==="loading"?<LoaderCircle className="mx-auto animate-spin text-forest-600" size={34}/>:state==="success"?<CheckCircle2 className="mx-auto text-emerald-600" size={38}/>:<AlertCircle className="mx-auto text-red-500" size={38}/>}<h1 className="mt-5 text-2xl font-bold">{state==="loading"?t("auth.verifyTitle"):state==="success"?t("auth.verified"):t("auth.verificationFailed")}</h1><p className="mt-2 text-sm text-slate-500">{state==="loading"?t("auth.verifying"):state==="success"?t("auth.verifiedHelp"):t("auth.checkEmailHelp")}</p><Link href="/login" className="btn-primary mt-6"><MailCheck size={16}/>{t("auth.backToSignIn")}</Link></div></AuthCard>}
