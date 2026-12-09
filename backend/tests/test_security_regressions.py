@@ -16,7 +16,7 @@ def test_audit_snapshots_minimize_personal_data():
         current_address="Private address", medical_alert="Private medical information", status="active",
     )
     snapshot = serializable_snapshot(student)
-    assert snapshot == {"status": "active"}
+    assert snapshot == {"account_status": "not_applicable", "status": "active"}
     assert "phone" not in snapshot and "medical_alert" not in snapshot and "date_of_birth" not in snapshot
 
 

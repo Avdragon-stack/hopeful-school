@@ -9,8 +9,9 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
     throw new Error("Session expired");
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.message || body.detail || "Request failed");
+    const body = await response.json().catch(() => ({})) as {message?:string;detail?:string;details?:Record<string,unknown>};
+    const details=body.details?Object.entries(body.details).flatMap(([field,value])=>(Array.isArray(value)?value:[value]).map(item=>`${field.replaceAll("_"," ")}: ${String(item)}`)).join(" · "):"";
+    throw new Error(details || body.message || body.detail || "Request failed");
   }
   return response.json() as Promise<T>;
 }

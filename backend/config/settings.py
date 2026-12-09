@@ -84,7 +84,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("apps.accounts.authentication.SessionJWTAuthentication",),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.SafePageNumberPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_FILTER_BACKENDS": ("django_filters.rest_framework.DjangoFilterBackend", "rest_framework.filters.SearchFilter", "rest_framework.filters.OrderingFilter"),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -95,6 +95,7 @@ REST_FRAMEWORK = {
         "signup": PUBLIC_ACTION_HOURLY_RATE,
         "password_reset": PUBLIC_ACTION_HOURLY_RATE, "verification": "10/hour", "oauth": "10/minute",
         "capture": "10/hour", "gate_verify": "120/minute", "payment_webhook": "300/minute",
+        "public_admission": "10/hour", "public_admission_status": "30/hour",
     },
     # Count only proxies controlled by the deployment. With zero, DRF ignores
     # spoofable forwarding headers and uses the direct peer address.
@@ -116,6 +117,10 @@ SPECTACULAR_SETTINGS = {
         "AttendanceStatusEnum": [
             ("present", "Present"), ("absent", "Absent"),
             ("late", "Late"), ("excused", "Excused"),
+        ],
+        "AdmissionStreamEnum": [
+            ("general", "General"), ("natural_science", "Natural Science"),
+            ("social_science", "Social Science"),
         ],
     },
 }
@@ -169,6 +174,7 @@ LIVENESS_PROVIDER = os.getenv("LIVENESS_PROVIDER", "unconfigured").lower()
 ALLOW_DEVELOPMENT_LIVENESS = os.getenv("ALLOW_DEVELOPMENT_LIVENESS", "false").lower() == "true"
 REQUIRE_PRODUCTION_LIVENESS = os.getenv("REQUIRE_PRODUCTION_LIVENESS", "true" if not DEBUG else "false").lower() == "true"
 REQUIRE_APPROVED_PHOTO_FOR_PORTAL = os.getenv("REQUIRE_APPROVED_PHOTO_FOR_PORTAL", "true" if not DEBUG else "false").lower() == "true"
+REQUIRE_PRIVILEGED_MFA = os.getenv("REQUIRE_PRIVILEGED_MFA", "true" if not DEBUG else "false").lower() == "true"
 PUBLIC_API_URL = os.getenv("PUBLIC_API_URL", "http://localhost:8000/api/v1").rstrip("/")
 for _provider_prefix in ("TELEBIRR", "CBE_BIRR", "AWASH", "CHAPA"):
     for _suffix in ("API_KEY", "AUTH_SCHEME", "MERCHANT_ID", "INITIATE_URL", "VERIFY_URL_TEMPLATE", "WEBHOOK_SECRET", "SIGNATURE_HEADER", "SUCCESS_STATUSES"):

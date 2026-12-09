@@ -181,10 +181,35 @@ class DigitalID(TimeStampedModel):
     revoked_at = models.DateTimeField(null=True, blank=True)
     revoked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="revoked_digital_ids")
     revoke_reason = models.CharField(max_length=500, blank=True)
+    replacement_of = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="replacement_cards",
+    )
+    replacement_reason = models.CharField(max_length=500, blank=True)
+    print_count = models.PositiveIntegerField(default=0)
+    last_printed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-issued_at"]
         constraints = [models.UniqueConstraint(fields=["user"], condition=models.Q(status="active"), name="one_active_digital_id_per_user")]
+
+
+class IDCardHistory(ImmutableEvidenceModel):
+    class Action(models.TextChoices):
+        ISSUED = "issued", "Issued"
+        PRINTED = "printed", "Printed"
+        REPLACED = "replaced", "Replaced"
+        REVOKED = "revoked", "Revoked"
+
+    card = models.ForeignKey(DigitalID, on_delete=models.PROTECT, related_name="history_events")
+    action = models.CharField(max_length=15, choices=Action.choices)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL,
+        related_name="id_card_history_events",
+    )
+    reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
 
 
 class PhotoAccessEvent(ImmutableEvidenceModel):

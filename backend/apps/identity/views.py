@@ -5,6 +5,10 @@ import secrets
 from datetime import timedelta
 
 import qrcode
+from reportlab.lib.colors import HexColor, white
+from reportlab.lib.utils import ImageReader
+from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
@@ -22,10 +26,12 @@ from drf_spectacular.utils import extend_schema
 from apps.accounts.models import User
 from apps.accounts.permissions import HasAccessPermission, user_permission_codes, user_role_codes
 from apps.core.encryption import decrypt_bytes, encrypt_bytes, encrypt_value
+from apps.core.models import SchoolSetting
+from apps.core.module_control import ensure_module_available
 from apps.core.services import client_ip, record_audit
 from apps.communications.models import Notification
 from .models import (
-    CaptureSession, ConsentDocument, DigitalID, GuardianConsent, IDScanEvent,
+    CaptureSession, ConsentDocument, DigitalID, GuardianConsent, IDCardHistory, IDScanEvent,
     LivenessCheck, PhotoAccessEvent, PhotoReview, ProtectedPhoto,
 )
 from .serializers import (
@@ -45,6 +51,22 @@ def _eligible_for_capture(user):
     return user.is_superuser or bool(user_role_codes(user))
 
 
+class IdentityModuleAvailable(permissions.BasePermission):
+    """Enforce the identity module separately from endpoint-specific access rules."""
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        language = "am" if request.headers.get("Accept-Language", "").lower().startswith("am") else "en"
+        ensure_module_available(
+            user=user,
+            permission_code=getattr(view, "permission_code", "idcards.view_self"),
+            language=language,
+        )
+        return True
+
+
 class CanReviewPhotos(permissions.BasePermission):
     """Allow the bootstrap identity-review surface without unlocking school data."""
 
@@ -52,6 +74,8 @@ class CanReviewPhotos(permissions.BasePermission):
         user = request.user
         if not user or not user.is_authenticated or not user.is_active or user.account_status != User.AccountStatus.ACTIVE:
             return False
+        language = "am" if request.headers.get("Accept-Language", "").lower().startswith("am") else "en"
+        ensure_module_available(user=user, permission_code="photos.review", language=language)
         codes = user_permission_codes(user)
         return user.is_superuser or "*" in codes or "photos.review" in codes
 
@@ -64,7 +88,7 @@ def _notify(user, title, message, action_url="/onboarding"):
 
 
 class IdentityStatusView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
@@ -84,7 +108,7 @@ class IdentityStatusView(APIView):
 
 
 class ConsentDocumentListView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
 
     @extend_schema(responses=ConsentDocumentSerializer(many=True))
     def get(self, request):
@@ -96,7 +120,7 @@ class ConsentDocumentListView(APIView):
 
 
 class GuardianConsentOptionsView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
@@ -123,7 +147,7 @@ class GuardianConsentOptionsView(APIView):
 
 
 class GuardianConsentView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
 
     @extend_schema(request=GuardianConsentCreateSerializer, responses={201: GuardianConsentSerializer})
     @transaction.atomic
@@ -157,7 +181,7 @@ class GuardianConsentView(APIView):
 
 
 class CaptureSessionView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "capture"
 
@@ -190,7 +214,7 @@ class CaptureSessionView(APIView):
 
 
 class CaptureSubmitView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "capture"
 
@@ -273,6 +297,10 @@ class PhotoReviewViewSet(viewsets.ReadOnlyModelViewSet):
             if user.account_status == User.AccountStatus.APPROVED:
                 user.account_status = User.AccountStatus.ACTIVE
                 user.save(update_fields=["account_status"])
+                student = getattr(user, "student_profile", None)
+                if student:
+                    student.account_status = student.AccountStatus.ACTIVE
+                    student.save(update_fields=["account_status", "updated_at"])
             card = issue_digital_id(user, photo, request.user)
             _notify(user, "Identity approved", f"Your digital ID {card.card_number} is ready.", "/digital-id")
         else:
@@ -287,7 +315,9 @@ class PhotoReviewViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PhotoContentView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [HasAccessPermission]
+    permission_code = "photos.capture_self"
+    permission_codes_any = ("photos.review", "photos.view_assigned", "idcards.verify_gate")
 
     @extend_schema(responses={(200, "image/jpeg"): OpenApiTypes.BINARY})
     def get(self, request, pk):
@@ -328,7 +358,7 @@ class PhotoContentView(APIView):
 
 
 class MyDigitalIDView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IdentityModuleAvailable]
 
     @extend_schema(responses=DigitalIDSerializer)
     def get(self, request):
@@ -362,12 +392,34 @@ class DigitalIDAdminViewSet(viewsets.ReadOnlyModelViewSet):
         card.revoked_by = request.user
         card.revoke_reason = reason
         card.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "updated_at"])
+        IDCardHistory.objects.create(
+            card=card, action=IDCardHistory.Action.REVOKED, actor=request.user, reason=reason,
+        )
         record_audit(request, "identity.card.revoke", card)
         return Response(self.get_serializer(card).data)
 
+    @action(detail=True, methods=["post"], permission_code="idcards.issue")
+    def replace(self, request, pk=None):
+        card = self.get_object()
+        reason = str(request.data.get("reason", "")).strip()
+        if not reason:
+            raise ValidationError({"reason": "A replacement reason is required."})
+        if card.status != DigitalID.Status.ACTIVE:
+            raise ValidationError("Only the active card can be replaced.")
+        if card.photo.status != ProtectedPhoto.Status.APPROVED:
+            raise ValidationError("An approved protected photo is required.")
+        replacement = issue_digital_id(
+            card.user, card.photo, request.user,
+            replacement_reason=reason,
+        )
+        record_audit(request, "identity.card.replace", replacement)
+        return Response(self.get_serializer(replacement).data, status=status.HTTP_201_CREATED)
+
 
 class DigitalIDQRView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [HasAccessPermission]
+    permission_code = "idcards.view_self"
+    permission_codes_any = ("idcards.issue",)
 
     @extend_schema(responses={(200, "image/png"): OpenApiTypes.BINARY})
     def get(self, request, pk):
@@ -385,6 +437,120 @@ class DigitalIDQRView(APIView):
         image.save(output, format="PNG")
         response = HttpResponse(output.getvalue(), content_type="image/png")
         response["Cache-Control"] = "private, no-store, max-age=0"
+        return response
+
+
+class DigitalIDPDFView(APIView):
+    permission_classes = [HasAccessPermission]
+    permission_code = "idcards.view_self"
+    permission_codes_any = ("idcards.issue",)
+
+    @extend_schema(responses={(200, "application/pdf"): OpenApiTypes.BINARY})
+    @transaction.atomic
+    def get(self, request, pk):
+        card = DigitalID.objects.select_for_update().select_related("user", "photo").filter(pk=pk).first()
+        if not card:
+            raise ValidationError("Digital ID not found.")
+        codes = user_permission_codes(request.user)
+        if request.user != card.user and not request.user.is_superuser and "*" not in codes and "idcards.issue" not in codes:
+            raise PermissionDenied("You cannot print this digital ID.")
+        if card.status != DigitalID.Status.ACTIVE:
+            raise ValidationError("Only an active digital ID can be printed.")
+        photo_bytes = decrypt_bytes(card.photo.encrypted_blob)
+        if not photo_bytes:
+            raise ValidationError("Protected photo could not be decrypted.")
+        raw_token = digital_id_token(card)
+        if not raw_token:
+            raise ValidationError("Digital ID verification token could not be decrypted.")
+
+        school = SchoolSetting.objects.first()
+        student = getattr(card.user, "student_profile", None)
+        enrollment = student.enrollments.filter(status="active").select_related(
+            "academic_year", "classroom__grade", "classroom__section",
+        ).order_by("-enrollment_date").first() if student else None
+        output = io.BytesIO()
+        width, height = 85.6 * mm, 54 * mm
+        pdf = canvas.Canvas(output, pagesize=(width, height), pageCompression=1)
+        forest, gold = HexColor("#173F73"), HexColor("#D6A63B")
+
+        # Front
+        pdf.setFillColor(forest)
+        pdf.rect(0, 0, width, height, fill=1, stroke=0)
+        pdf.setFillColor(gold)
+        pdf.rect(0, height - 12 * mm, width, 12 * mm, fill=1, stroke=0)
+        logo_path = settings.BASE_DIR.parent / "frontend" / "public" / "branding" / "hga-crest-192.png"
+        if logo_path.exists():
+            pdf.drawImage(str(logo_path), 4 * mm, height - 11 * mm, 9 * mm, 9 * mm, preserveAspectRatio=True, mask="auto")
+        pdf.setFillColor(forest)
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawString(15 * mm, height - 6 * mm, (school.name if school else "Hopeful Generation Academy")[:42])
+        pdf.setFont("Helvetica", 5.5)
+        pdf.drawString(15 * mm, height - 9 * mm, "OFFICIAL STUDENT ID CARD")
+        pdf.drawImage(ImageReader(io.BytesIO(photo_bytes)), 5 * mm, 8 * mm, 22 * mm, 28 * mm, preserveAspectRatio=True, anchor="c", mask="auto")
+        pdf.setFillColor(white)
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawString(31 * mm, 34 * mm, (card.user.get_full_name() or card.user.email)[:32])
+        lines = [
+            ("Student ID", student.student_id if student else "—"),
+            ("Academic year", enrollment.academic_year.name if enrollment else "—"),
+            ("Grade / Section", f"{enrollment.classroom.grade.name} / {enrollment.classroom.section.name}" if enrollment else "—"),
+            ("Stream", enrollment.get_stream_display() if enrollment else "—"),
+            ("Valid until", str(card.valid_until)),
+        ]
+        y = 29 * mm
+        for label, value in lines:
+            pdf.setFont("Helvetica", 5.5)
+            pdf.setFillColor(HexColor("#BFD4E8"))
+            pdf.drawString(31 * mm, y, label.upper())
+            pdf.setFont("Helvetica-Bold", 7)
+            pdf.setFillColor(white)
+            pdf.drawString(31 * mm, y - 3 * mm, str(value)[:32])
+            y -= 7 * mm
+        pdf.showPage()
+
+        # Back
+        pdf.setFillColor(white)
+        pdf.rect(0, 0, width, height, fill=1, stroke=0)
+        pdf.setFillColor(forest)
+        pdf.rect(0, height - 10 * mm, width, 10 * mm, fill=1, stroke=0)
+        pdf.setFillColor(white)
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawCentredString(width / 2, height - 6 * mm, "ONLINE VERIFICATION REQUIRED")
+        qr = qrcode.make(f"HGA-ID:{raw_token}")
+        qr_buffer = io.BytesIO()
+        qr.save(qr_buffer, format="PNG")
+        qr_buffer.seek(0)
+        pdf.drawImage(ImageReader(qr_buffer), 6 * mm, 9 * mm, 29 * mm, 29 * mm, preserveAspectRatio=True, mask="auto")
+        pdf.setFillColor(forest)
+        pdf.setFont("Helvetica-Bold", 7)
+        pdf.drawString(40 * mm, 34 * mm, f"Card: {card.card_number[:28]}")
+        pdf.setFont("Helvetica", 6)
+        back_lines = [
+            "Scan the QR code using the authorized HGA gate system.",
+            "The QR contains no student personal information.",
+            "A screenshot or printed claim is not proof of validity.",
+            (school.address if school else "Addis Ababa, Ethiopia")[:48],
+            (school.phone if school else "")[:48],
+            (school.email if school else "")[:48],
+        ]
+        y = 29 * mm
+        for line in back_lines:
+            pdf.drawString(40 * mm, y, line)
+            y -= 4 * mm
+        pdf.save()
+
+        card.print_count += 1
+        card.last_printed_at = timezone.now()
+        card.save(update_fields=["print_count", "last_printed_at", "updated_at"])
+        IDCardHistory.objects.create(
+            card=card, action=IDCardHistory.Action.PRINTED,
+            actor=request.user, reason="Printable front/back PDF generated",
+        )
+        record_audit(request, "identity.card.print", card)
+        response = HttpResponse(output.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="{student.student_id if student else card.card_number}-id-card.pdf"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
 

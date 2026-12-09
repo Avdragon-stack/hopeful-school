@@ -87,19 +87,48 @@ class PhotoReviewActionSerializer(serializers.Serializer):
 class DigitalIDSerializer(serializers.ModelSerializer):
     user_name = serializers.CharField(source="user.get_full_name", read_only=True)
     roles = serializers.SerializerMethodField()
+    student_details = serializers.SerializerMethodField()
+    school = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
     qr_image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = DigitalID
         fields = (
-            "id", "card_number", "user_name", "roles", "photo_url", "qr_image_url",
-            "issued_at", "valid_from", "valid_until", "status",
+            "id", "card_number", "user_name", "roles", "student_details", "school",
+            "photo_url", "qr_image_url", "issued_at", "valid_from", "valid_until", "status",
+            "replacement_of", "replacement_reason", "print_count", "last_printed_at",
         )
         read_only_fields = fields
 
     def get_roles(self, obj) -> list[str]:
         return list(obj.user.role_links.filter(is_active=True).values_list("role__name", flat=True))
+
+    def get_student_details(self, obj) -> dict | None:
+        student = getattr(obj.user, "student_profile", None)
+        if not student:
+            return None
+        enrollment = student.enrollments.filter(status="active").select_related(
+            "academic_year", "classroom__grade", "classroom__section",
+        ).order_by("-enrollment_date").first()
+        return {
+            "student_id": student.student_id,
+            "academic_year": enrollment.academic_year.name if enrollment else "",
+            "grade": enrollment.classroom.grade.name if enrollment else "",
+            "section": enrollment.classroom.section.name if enrollment else "",
+            "stream": enrollment.get_stream_display() if enrollment else "",
+        }
+
+    def get_school(self, obj) -> dict:
+        from apps.core.models import SchoolSetting
+        school = SchoolSetting.objects.first()
+        return {
+            "name": school.name if school else "Hopeful Generation Academy",
+            "phone": school.phone if school else "",
+            "email": school.email if school else "",
+            "address": school.address if school else "",
+            "logo_url": "/branding/hopeful-generation-academy-crest.png",
+        }
 
     def get_photo_url(self, obj) -> str:
         return f"/api/backend/identity/photos/{obj.photo_id}/content/"

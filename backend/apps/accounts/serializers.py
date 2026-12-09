@@ -12,7 +12,7 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 
 from apps.core.services import client_ip
-from .models import AccountProfile, LoginHistory, LoginSession, Role, RoleRequest, User
+from .models import AccessPermission, AccountProfile, LoginHistory, LoginSession, Role, RoleRequest, User
 from .permissions import user_permission_codes
 from .services import (
     create_two_factor_challenge, hash_value, issue_token_pair,
@@ -70,6 +70,57 @@ class UserSerializer(serializers.ModelSerializer):
         if obj.account_status == User.AccountStatus.ACTIVE:
             return "complete"
         return obj.account_status
+
+
+class AccessPermissionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AccessPermission
+        fields = ("id", "code", "name", "module", "description")
+        read_only_fields = fields
+
+
+class RoleAdminSerializer(serializers.ModelSerializer):
+    permissions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Role
+        fields = (
+            "id", "code", "name", "description", "authority_level", "is_system",
+            "is_protected", "is_self_requestable", "permissions",
+        )
+        read_only_fields = ("id", "code", "authority_level", "is_system", "is_protected", "permissions")
+
+    def get_permissions(self, obj) -> list[str]:
+        return list(obj.permission_links.order_by("permission__code").values_list("permission__code", flat=True))
+
+
+class RolePermissionsUpdateSerializer(serializers.Serializer):
+    permission_codes = serializers.ListField(
+        child=serializers.CharField(max_length=100), allow_empty=True, max_length=250,
+    )
+
+    def validate_permission_codes(self, value):
+        normalized = list(dict.fromkeys(value))
+        found = set(AccessPermission.objects.filter(code__in=normalized).values_list("code", flat=True))
+        missing = sorted(set(normalized) - found)
+        if missing:
+            raise serializers.ValidationError(f"Unknown permissions: {', '.join(missing)}")
+        return normalized
+
+
+class UserRoleAssignmentSerializer(serializers.Serializer):
+    role_code = serializers.SlugField(max_length=60)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate_role_code(self, value):
+        if not Role.objects.filter(code=value).exists():
+            raise serializers.ValidationError("Role not found.")
+        return value
+
+    def validate_expires_at(self, value):
+        if value and value <= timezone.now():
+            raise serializers.ValidationError("Role expiry must be in the future.")
+        return value
 
 
 class SignupSerializer(serializers.Serializer):

@@ -16,7 +16,7 @@ from rest_framework.exceptions import APIException, ValidationError
 
 from apps.accounts.models import User
 from apps.core.encryption import decrypt_value, encrypt_bytes, encrypt_value
-from .models import ConsentDocument, DigitalID, GuardianConsent, LivenessCheck, ProtectedPhoto
+from .models import ConsentDocument, DigitalID, GuardianConsent, IDCardHistory, LivenessCheck, ProtectedPhoto
 
 
 class LivenessUnavailable(APIException):
@@ -139,25 +139,42 @@ def is_linked_guardian(guardian: User, subject: User) -> bool:
 def new_card_number() -> str:
     year = timezone.localdate().year
     while True:
-        value = f"HGA-{year}-{secrets.randbelow(10**8):08d}"
+        value = f"HGA-CARD-{year}-{secrets.randbelow(10**8):08d}"
         if not DigitalID.objects.filter(card_number=value).exists():
             return value
 
 
 @transaction.atomic
-def issue_digital_id(user: User, photo: ProtectedPhoto, issued_by: User) -> DigitalID:
+def issue_digital_id(
+    user: User, photo: ProtectedPhoto, issued_by: User,
+    *, replacement_reason: str = "Newly approved protected photo",
+) -> DigitalID:
     now = timezone.now()
-    DigitalID.objects.filter(user=user, status=DigitalID.Status.ACTIVE).update(
-        status=DigitalID.Status.REPLACED, revoked_at=now, revoked_by=issued_by,
-        revoke_reason="Replaced by a newly approved photo",
-    )
+    previous = DigitalID.objects.select_for_update().filter(
+        user=user, status=DigitalID.Status.ACTIVE,
+    ).first()
+    if previous:
+        previous.status = DigitalID.Status.REPLACED
+        previous.revoked_at = now
+        previous.revoked_by = issued_by
+        previous.revoke_reason = replacement_reason
+        previous.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "updated_at"])
+        IDCardHistory.objects.create(
+            card=previous, action=IDCardHistory.Action.REPLACED,
+            actor=issued_by, reason=replacement_reason,
+        )
     raw = secrets.token_urlsafe(32)
-    return DigitalID.objects.create(
+    card = DigitalID.objects.create(
         user=user, photo=photo, card_number=new_card_number(),
         token_hash=hashlib.sha256(raw.encode()).hexdigest(), token_encrypted=encrypt_value(raw),
         valid_from=timezone.localdate(), valid_until=timezone.localdate() + timedelta(days=365),
-        issued_by=issued_by,
+        issued_by=issued_by, replacement_of=previous, replacement_reason=replacement_reason if previous else "",
     )
+    IDCardHistory.objects.create(
+        card=card, action=IDCardHistory.Action.ISSUED,
+        actor=issued_by, reason=replacement_reason if previous else "Initial issue",
+    )
+    return card
 
 
 def digital_id_token(card: DigitalID) -> str:

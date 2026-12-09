@@ -10,10 +10,14 @@ from apps.academics.models import (AcademicYear, ClassRoom, Department, Exam, Ex
                                    GradingScale, Section, StaffProfile, Subject, SubjectOffering, TeacherAssignment)
 from apps.attendance.models import AttendanceRecord, AttendanceSession
 from apps.communications.models import Announcement, SchoolEvent
-from apps.core.models import AuditLog, SchoolSetting
+from apps.core.models import AuditLog, SchoolSetting, SystemConfiguration, SystemModule
+from apps.core.module_control import MODULE_DEFINITIONS
 from apps.finance.models import FeeType, Invoice, InvoiceItem, Payment
 from apps.identity.models import ConsentDocument
-from apps.students.models import AdmissionApplication, Enrollment, Guardian, Student, StudentGuardian
+from apps.students.models import (
+    AdmissionApplication, AdmissionConfiguration, AdmissionDocumentRequirement, AdmissionGradeOption,
+    Enrollment, Guardian, Student, StudentGuardian, StudentIDCounter, StudentIDHistory,
+)
 
 ROLES = [
     ("super-administrator", "Super Administrator"), ("admin", "Administrator"), ("security-staff", "Security Staff"),
@@ -31,6 +35,7 @@ SPECIAL = [
     "search.use", "audit.view", "notifications.view", "discipline.manage", "counseling.manage",
     "payroll.manage", "payments.initiate", "assignments.submit", "photos.capture_self", "photos.review", "photos.view_assigned", "photos.view_linked",
     "consents.record_linked", "consents.override", "idcards.issue", "idcards.revoke", "idcards.view_self", "idcards.verify_gate",
+    "modules.manage", "security.view", "admissions.enroll",
 ]
 ROLE_MODULES = {
     "admin": MODULES + ["reports", "settings", "audit", "accounts", "roles"],
@@ -66,6 +71,12 @@ class Command(BaseCommand):
         school.primary_color = "#173F73"
         school.accent_color = "#D6A63B"
         school.save()
+        SystemConfiguration.objects.get_or_create()
+        for definition in MODULE_DEFINITIONS:
+            SystemModule.objects.update_or_create(
+                code=definition.code,
+                defaults={"name_en": definition.name_en, "name_am": definition.name_am},
+            )
         consent_texts = {
             "en": (
                 "I confirm that I am the verified parent or legal guardian of this minor. I consent to live in-app camera capture, "
@@ -93,7 +104,14 @@ class Command(BaseCommand):
             permissions[code], _ = AccessPermission.objects.get_or_create(code=code, defaults={"name": code.replace(".", " ").title(), "module": code.split(".")[0]})
         roles = {}
         self_requestable = {"teacher", "student", "parent-guardian", "security-staff"}
-        protected_roles = {"super-administrator", "admin"}
+        protected_roles = {"super-administrator", "admin", "school-owner"}
+        authority_levels = {
+            "super-administrator": 1, "school-owner": 1, "admin": 2,
+            "principal": 3, "vice-principal": 3, "registrar": 3,
+            "academic-director": 3, "department-head": 3, "accountant": 3,
+            "cashier": 3, "librarian": 3, "counselor": 3, "receptionist": 3,
+            "security-staff": 3,
+        }
         for code, name in ROLES:
             roles[code], _ = Role.objects.update_or_create(
                 code=code,
@@ -101,6 +119,7 @@ class Command(BaseCommand):
                     "name": name, "description": f"System role: {name}",
                     "is_self_requestable": code in self_requestable,
                     "is_protected": code in protected_roles,
+                    "authority_level": authority_levels.get(code, 4),
                 },
             )
         all_permissions = list(AccessPermission.objects.all())
@@ -128,8 +147,8 @@ class Command(BaseCommand):
         for role_code in ("teacher", "class-advisor"):
             RolePermission.objects.get_or_create(role=roles[role_code], permission=permissions["academics.view"])
         special_roles = {
-            "accounts.approve": ["admin", "school-owner", "principal"],
-            "roles.assign": ["admin", "school-owner", "principal"],
+            "accounts.approve": ["admin", "school-owner"],
+            "roles.assign": ["admin", "school-owner"],
             "attendance.manage": ["principal", "vice-principal", "academic-director", "teacher", "class-advisor"],
             "grades.enter": ["teacher", "class-advisor", "department-head", "academic-director"],
             "grades.approve": ["department-head", "academic-director", "principal"],
@@ -150,6 +169,9 @@ class Command(BaseCommand):
             "idcards.revoke": ["admin", "school-owner", "principal"],
             "idcards.view_self": ["admin", "teacher", "student", "parent-guardian", "security-staff"],
             "idcards.verify_gate": ["admin", "security-staff"],
+            "modules.manage": ["admin", "school-owner"],
+            "security.view": ["admin", "school-owner", "principal"],
+            "admissions.enroll": ["admin", "school-owner", "principal", "registrar"],
         }
         for pcode, role_codes in special_roles.items():
             for role_code in role_codes: RolePermission.objects.get_or_create(role=roles[role_code], permission=permissions[pcode])
@@ -179,6 +201,37 @@ class Command(BaseCommand):
             for sec in sections.values():
                 room, _ = ClassRoom.objects.get_or_create(academic_year=academic_year, grade=grade, section=sec, defaults={"name": f"Grade {grade_num}{sec.name}", "room": f"{grade_num}{ord(sec.name)-64:02d}", "capacity": 36, "advisor": advisor if sec.name == "A" else None})
                 classes.append(room)
+        admission_configuration, _ = AdmissionConfiguration.objects.get_or_create(
+            defaults={
+                "is_open": False,
+                "instructions_en": "Complete every required field and upload clear supporting documents.",
+                "instructions_am": "ሁሉንም አስፈላጊ መረጃዎች ይሙሉ እና ግልጽ የድጋፍ ሰነዶችን ይስቀሉ።",
+                "required_fields": ["contact_number", "residential_address", "guardian_address", "previous_school", "previous_grade"],
+            },
+        )
+        for grade_num in range(9, 13):
+            AdmissionGradeOption.objects.update_or_create(
+                configuration=admission_configuration,
+                academic_year=academic_year,
+                grade=GradeLevel.objects.get(code=f"G{grade_num}"),
+                defaults={
+                    "available_streams": ["general"] if grade_num < 11 else ["natural_science", "social_science"],
+                    "is_enabled": True,
+                },
+            )
+        for code, title_en, title_am, extensions, order in (
+            ("student_photo", "Recent student photograph", "የቅርብ ጊዜ የተማሪ ፎቶ", ["jpg", "jpeg", "png"], 1),
+            ("previous_academic", "Previous academic document", "የቀድሞ ትምህርት ሰነድ", ["pdf", "jpg", "jpeg", "png", "docx"], 2),
+            ("identity_document", "Required identity document", "አስፈላጊ የመታወቂያ ሰነድ", ["pdf", "jpg", "jpeg", "png"], 3),
+        ):
+            AdmissionDocumentRequirement.objects.update_or_create(
+                configuration=admission_configuration,
+                code=code,
+                defaults={
+                    "title_en": title_en, "title_am": title_am, "required": True,
+                    "allowed_extensions": extensions, "order": order,
+                },
+            )
         subject_names = [("MATH", "Mathematics"), ("PHYS", "Physics"), ("CHEM", "Chemistry"), ("BIOL", "Biology"), ("ENG", "English"), ("AMH", "Amharic"), ("ICT", "ICT"), ("CIV", "Civics"), ("HIST", "History"), ("GEO", "Geography")]
         subjects = {}
         for code, name in subject_names: subjects[code], _ = Subject.objects.get_or_create(code=code, defaults={"name": name, "department": department if code in {"MATH", "PHYS", "CHEM", "BIOL", "ICT"} else None})
@@ -193,16 +246,42 @@ class Command(BaseCommand):
         created_students = []
         for i in range(48):
             first, middle, last, gender = names[i % len(names)]
-            student_id = f"SH-{2026}-{i+1:04d}"
-            student, _ = Student.objects.get_or_create(student_id=student_id, defaults={"admission_number": f"ADM-26-{i+1:04d}", "first_name": first, "middle_name": middle, "last_name": last, "gender": gender, "date_of_birth": date(2009 + (i % 4), (i % 12)+1, (i % 27)+1), "admission_date": date(2026, 9, 7), "region": "Addis Ababa", "city": "Addis Ababa", "sub_city": "Bole", "status": "active", "phone": f"+251911{100000+i}"})
+            admission_number = f"ADM-26-{i+1:04d}"
+            student = Student.objects.filter(admission_number=admission_number).first()
+            if not student:
+                student = Student.objects.create(
+                    student_id=f"HGA-{i+1:04d}-26", admission_number=admission_number,
+                    first_name=first, middle_name=middle, last_name=last, gender=gender,
+                    date_of_birth=date(2009 + (i % 4), (i % 12)+1, (i % 27)+1),
+                    admission_date=date(2026, 9, 7), enrollment_year=2026,
+                    region="Addis Ababa", city="Addis Ababa", sub_city="Bole",
+                    status="active", phone=f"+251911{100000+i}",
+                )
+            official = student.student_id.startswith("HGA-")
+            StudentIDHistory.objects.get_or_create(
+                student=student,
+                defaults={
+                    "generated_student_id": student.student_id,
+                    "enrollment_year": 2026,
+                    "sequence_number": i + 1 if official else None,
+                    "generated_by": demo_users["super-administrator"],
+                },
+            )
             classroom = classes[i % len(classes)]
             Enrollment.objects.get_or_create(student=student, academic_year=academic_year, defaults={"classroom": classroom, "enrollment_date": date(2026, 9, 7), "roll_number": str(i+1)})
             created_students.append(student)
+        highest_sequence = StudentIDHistory.objects.filter(
+            enrollment_year=2026, sequence_number__isnull=False,
+        ).order_by("-sequence_number").values_list("sequence_number", flat=True).first() or 0
+        StudentIDCounter.objects.update_or_create(year=2026, defaults={"last_number": highest_sequence})
         parent = demo_users["parent-guardian"]
         guardian, _ = Guardian.objects.get_or_create(user=parent, defaults={"first_name": "Mulu", "last_name": "Bekele", "phone": "+251911200100", "email": parent.email, "occupation": "Engineer"})
         StudentGuardian.objects.get_or_create(student=created_students[0], guardian=guardian, defaults={"relationship": "mother", "is_primary": True, "is_emergency_contact": True})
         student_user = demo_users["student"]
-        if not created_students[0].user_id: created_students[0].user = student_user; created_students[0].save(update_fields=["user", "updated_at"])
+        if not created_students[0].user_id:
+            created_students[0].user = student_user
+            created_students[0].account_status = Student.AccountStatus.ACTIVE
+            created_students[0].save(update_fields=["user", "account_status", "updated_at"])
 
         today = timezone.localdate()
         for day_offset in range(7):

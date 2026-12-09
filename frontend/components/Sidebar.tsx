@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
-import {BookOpen, Bus, CalendarDays, ChevronLeft, ClipboardCheck, CreditCard, FileBarChart, GraduationCap, IdCard, LayoutDashboard, Library, Megaphone, PackageOpen, ScanFace, ScanLine, Settings, ShieldCheck, UserCheck, UserRoundPlus, UsersRound, X, type LucideIcon} from "lucide-react";
+import {BookOpen, Bus, CalendarDays, ChevronLeft, ClipboardCheck, CreditCard, FileBarChart, GraduationCap, IdCard, LayoutDashboard, Library, Megaphone, PackageOpen, ScanFace, ScanLine, Settings, ShieldCheck, SlidersHorizontal, UserCheck, UserRoundPlus, UsersRound, X, type LucideIcon} from "lucide-react";
 import clsx from "clsx";
 import {Brand} from "./Brand";
 import {useI18n} from "@/lib/i18n";
@@ -14,7 +14,7 @@ const sections:{title:string; items:NavItem[]}[]=[
   {title:"nav.identity",items:[{label:"nav.digitalId",href:"/digital-id",icon:IdCard,permission:"idcards.view_self"},{label:"nav.guardianConsent",href:"/guardian-consent",icon:ShieldCheck,permission:"consents.record_linked"},{label:"nav.gate",href:"/gate",icon:ScanLine,permission:"idcards.verify_gate"}]},
   {title:"nav.academics",items:[{label:"nav.classes",href:"/academics",icon:BookOpen,permission:"academics.view"},{label:"nav.timetable",href:"/timetable",icon:CalendarDays,permission:"timetable.view"},{label:"nav.attendance",href:"/attendance",icon:ClipboardCheck,permission:"attendance.manage"},{label:"nav.exams",href:"/exams",icon:FileBarChart,permission:"exams.view"},{label:"nav.assignments",href:"/assignments",icon:BookOpen,permission:"assignments.view"}]},
   {title:"nav.operations",items:[{label:"nav.finance",href:"/finance",icon:CreditCard,permission:"payments.view"},{label:"nav.communication",href:"/communication",icon:Megaphone,permission:"announcements.view"},{label:"nav.library",href:"/library",icon:Library,permission:"library.view"},{label:"nav.transport",href:"/transport",icon:Bus,permission:"transport.view"}]},
-  {title:"nav.more",items:[{label:"nav.inventory",href:"/inventory",icon:PackageOpen,permission:"inventory.view"},{label:"nav.reports",href:"/reports",icon:FileBarChart,permission:"reports.view"},{label:"nav.settings",href:"/settings",icon:Settings,permission:"settings.manage"}]}
+  {title:"nav.more",items:[{label:"nav.controlCenter",href:"/control-center",icon:SlidersHorizontal,permission:"modules.manage"},{label:"nav.inventory",href:"/inventory",icon:PackageOpen,permission:"inventory.view"},{label:"nav.reports",href:"/reports",icon:FileBarChart,permission:"reports.view"},{label:"nav.settings",href:"/settings",icon:Settings,permission:"settings.manage"}]}
 ];
 export function Sidebar({open,onClose,collapsed,onCollapse,user}:{open:boolean;onClose:()=>void;collapsed:boolean;onCollapse:()=>void;user:User|null}) {
   const path=usePathname(); const {t}=useI18n();

@@ -2,6 +2,7 @@ import hashlib
 from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -65,6 +66,19 @@ class Role(TimeStampedModel):
     is_system = models.BooleanField(default=True)
     is_protected = models.BooleanField(default=False)
     is_self_requestable = models.BooleanField(default=False)
+    authority_level = models.PositiveSmallIntegerField(
+        default=4,
+        validators=[MinValueValidator(1), MaxValueValidator(4)],
+        help_text="1=School Owner, 2=System Administrator, 3=Department Administrator, 4=School User.",
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(authority_level__gte=1, authority_level__lte=4),
+                name="role_authority_level_between_1_and_4",
+            ),
+        ]
 
     def __str__(self): return self.name
 

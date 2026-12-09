@@ -3,7 +3,9 @@ from decimal import Decimal
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
-from rest_framework import permissions, status
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
@@ -16,8 +18,92 @@ from apps.communications.models import Announcement, SchoolEvent
 from apps.finance.models import Invoice, Payment, Receipt
 from apps.students.models import AdmissionApplication, IdentityVerification, Student
 from .api import AuditedModelViewSet
-from .models import AuditLog, BackupRecord, SchoolSetting
-from .serializers import AuditActivitySerializer, AuditLogSerializer, BackupRecordSerializer, SchoolSettingSerializer
+from .models import AuditLog, BackupRecord, SchoolSetting, SecurityEvent, SystemConfiguration, SystemModule
+from .module_control import is_school_owner, is_system_administrator, set_module_state
+from .services import record_audit
+from .serializers import (
+    AuditActivitySerializer, AuditLogSerializer, BackupRecordSerializer, ModuleStateSerializer,
+    SchoolSettingSerializer, SecurityEventSerializer, SystemConfigurationSerializer, SystemModuleSerializer,
+)
+
+class SystemConfigurationViewSet(viewsets.ModelViewSet):
+    queryset = SystemConfiguration.objects.select_related("updated_by")
+    serializer_class = SystemConfigurationSerializer
+    permission_classes = [HasAccessPermission]
+    permission_code = "modules.manage"
+    skip_module_control = True
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_object(self):
+        instance, _ = SystemConfiguration.objects.get_or_create()
+        self.check_object_permissions(self.request, instance)
+        return instance
+
+    def list(self, request, *args, **kwargs):
+        return Response(self.get_serializer(self.get_object()).data)
+
+    def partial_update(self, request, *args, **kwargs):
+        if not is_school_owner(request.user):
+            raise PermissionDenied("Only the School Owner can change global maintenance mode.")
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        previous = instance.maintenance_mode
+        serializer.save(updated_by=request.user)
+        SecurityEvent.objects.create(
+            event_type="global_maintenance_changed",
+            severity=SecurityEvent.Severity.WARNING if instance.maintenance_mode else SecurityEvent.Severity.INFO,
+            actor=request.user,
+            target_type="core.systemconfiguration",
+            target_id=str(instance.pk),
+            details={"from": previous, "to": instance.maintenance_mode},
+            ip_address=request.META.get("REMOTE_ADDR"),
+            request_id=getattr(request, "request_id", ""),
+        )
+        record_audit(request, "system.maintenance.update", instance)
+        return Response(serializer.data)
+
+
+class SystemModuleViewSet(viewsets.ModelViewSet):
+    queryset = SystemModule.objects.select_related("changed_by", "locked_by")
+    serializer_class = SystemModuleSerializer
+    permission_classes = [HasAccessPermission]
+    permission_code = "modules.manage"
+    skip_module_control = True
+    http_method_names = ["get", "post", "patch", "head", "options"]
+    filterset_fields = ("state",)
+    search_fields = ("code", "name_en", "name_am")
+
+    def perform_update(self, serializer):
+        module = self.get_object()
+        if not is_system_administrator(self.request.user):
+            raise PermissionDenied("System module administration is required.")
+        if module.state == SystemModule.State.LOCKED and not is_school_owner(self.request.user):
+            raise PermissionDenied("Only the School Owner can change a locked module.")
+        instance = serializer.save(changed_by=self.request.user)
+        record_audit(self.request, "system.module.configure", instance)
+
+    @action(detail=True, methods=["post"])
+    def set_state(self, request, pk=None):
+        payload = ModuleStateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        module = set_module_state(
+            module=self.get_object(), state=payload.validated_data["state"],
+            actor=request.user, request=request,
+        )
+        record_audit(request, "system.module.state", module)
+        return Response(self.get_serializer(module).data)
+
+
+class SecurityEventViewSet(ReadOnlyModelViewSet):
+    queryset = SecurityEvent.objects.select_related("actor")
+    serializer_class = SecurityEventSerializer
+    permission_classes = [HasAccessPermission]
+    permission_code = "security.view"
+    skip_module_control = True
+    filterset_fields = ("severity", "event_type", "actor")
+    search_fields = ("target_id", "request_id")
+
 
 class SchoolSettingViewSet(AuditedModelViewSet):
     queryset = SchoolSetting.objects.all()
