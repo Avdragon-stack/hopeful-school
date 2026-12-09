@@ -189,11 +189,12 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - Protected photos remain encrypted at rest and are decrypted only inside authorized response/PDF generation paths.
 - Digital ID QR codes do not expose names, Student IDs, photos, or academic placement.
 - Payment balances still change only after the existing signed webhook and provider-reconfirmation workflow; Awash, Telebirr, CBE Birr, and optional Chapa remain credential-gated.
+- The demo seed command is blocked outside DEBUG mode and requires an explicit password of at least 14 characters; preview demo accounts must never be copied into production.
 - Production still requires HTTPS, secure cookies, HSTS, explicit allowed hosts/origins, a unique Django secret, a Fernet data key, production-grade liveness, SMTP, and real provider credentials.
 
 ## 8. Validation results
 
-- Backend tests: **40 passed** after focused owner-lock, MFA, public isolation/workflow, activation invalidation, annual reset, rollback, SQLite concurrency, ID non-reuse, card PDF, and replacement-history coverage.
+- Backend tests: **42 passed** after focused owner-lock, MFA, public isolation/workflow, activation invalidation, annual reset, rollback, SQLite concurrency, ID non-reuse, card PDF, replacement-history, and production demo-seed guard coverage.
 - Django system check: passed.
 - Django deployment check with production-like HTTPS/security settings: passed with zero issues.
 - Migration drift check: no changes detected.

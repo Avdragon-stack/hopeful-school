@@ -2,7 +2,8 @@ import os
 import random
 from datetime import date, time, timedelta
 from decimal import Decimal
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 from apps.accounts.models import AccessPermission, Role, RolePermission, User, UserRole
@@ -59,7 +60,11 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
-        password = os.getenv("DEMO_PASSWORD", "ChangeMe!2026")
+        if not settings.DEBUG:
+            raise CommandError("Demo data seeding is disabled outside DEBUG mode.")
+        password = os.getenv("DEMO_PASSWORD", "")
+        if len(password) < 14:
+            raise CommandError("Set DEMO_PASSWORD to a unique value of at least 14 characters.")
         school = SchoolSetting.objects.first()
         if not school:
             school = SchoolSetting.objects.create(name="Hopeful Generation Academy")

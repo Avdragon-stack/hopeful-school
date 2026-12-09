@@ -3,11 +3,14 @@ import io
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
@@ -23,6 +26,21 @@ from apps.students.models import (
     AdmissionApplication, AdmissionConfiguration, AdmissionDocumentRequirement, AdmissionGradeOption,
     Enrollment, Student, StudentIDCounter, StudentIDHistory,
 )
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=False)
+def test_demo_seed_is_blocked_outside_debug_mode():
+    with pytest.raises(CommandError, match="disabled outside DEBUG"):
+        call_command("seed_demo")
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=True)
+def test_demo_seed_requires_explicit_strong_password():
+    with patch.dict("os.environ", {"DEMO_PASSWORD": ""}, clear=False):
+        with pytest.raises(CommandError, match="at least 14 characters"):
+            call_command("seed_demo")
 
 
 @pytest.mark.django_db
