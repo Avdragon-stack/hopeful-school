@@ -11,8 +11,11 @@ class AnnouncementSerializer(serializers.ModelSerializer):
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
-        fields = "__all__"
-        read_only_fields = ("recipient", "status", "sent_at", "provider_reference", "failure_reason")
+        fields = (
+            "id", "notification_type", "title", "message", "channel", "status",
+            "action_url", "created_at", "updated_at", "sent_at", "read_at",
+        )
+        read_only_fields = fields
 
 class SchoolEventSerializer(serializers.ModelSerializer):
     class Meta:

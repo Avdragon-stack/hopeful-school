@@ -1,25 +1,28 @@
 from datetime import timedelta
 from decimal import Decimal
+from urllib.parse import quote
+from django.conf import settings
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from apps.accounts.permissions import HasAccessPermission, user_permission_codes, user_role_codes
+from apps.accounts.permissions import HasAccessPermission, user_authority_level, user_permission_codes, user_role_codes
 from apps.academics.models import AcademicYear, Certificate, ClassRoom, Exam, ExamResult, StaffProfile
 from apps.attendance.models import AttendanceRecord
 from apps.communications.models import Announcement, SchoolEvent
 from apps.finance.models import Invoice, Payment, Receipt
+from apps.finance.views import scope_financial_queryset
 from apps.students.models import AdmissionApplication, IdentityVerification, Student
 from .api import AuditedModelViewSet
 from .models import AuditLog, BackupRecord, SchoolSetting, SecurityEvent, SystemConfiguration, SystemModule
-from .module_control import is_school_owner, is_system_administrator, set_module_state
+from .module_control import ensure_module_available, is_school_owner, is_system_administrator, set_module_state
 from .services import record_audit
 from .serializers import (
     AuditActivitySerializer, AuditLogSerializer, BackupRecordSerializer, ModuleStateSerializer,
@@ -218,31 +221,84 @@ class GlobalSearchView(APIView):
     permission_code = "search.use"
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
-        q = request.query_params.get("q", "").strip()
+        q = request.query_params.get("q", "").strip()[:100]
         if len(q) < 2:
             return Response({"results": []})
         results = []
         roles = user_role_codes(request.user)
         codes = user_permission_codes(request.user)
-        students = Student.objects.all()
-        privileged = request.user.is_superuser or "*" in codes or "reports.view" in codes
-        if not privileged:
-            if "parent-guardian" in roles:
-                students = students.filter(guardian_links__guardian__user=request.user)
-            elif "student" in roles:
-                students = students.filter(user=request.user)
-            elif roles & {"teacher", "class-advisor", "department-head"}:
-                students = students.filter(Q(enrollments__classroom__teacher_assignments__teacher__user=request.user) | Q(enrollments__classroom__advisor__user=request.user))
-            else:
-                students = students.none()
-        students = students.distinct()
-        for student in students.filter(Q(student_id__icontains=q) | Q(first_name__icontains=q) | Q(middle_name__icontains=q) | Q(last_name__icontains=q) | Q(guardian_links__guardian__phone__icontains=q)).distinct()[:8]:
-            results.append({"type": "student", "id": student.id, "title": student.full_name, "subtitle": student.student_id, "url": f"/students?student={student.id}"})
-        if privileged or "payments.view" in codes:
-            for inv in Invoice.objects.filter(student__in=students).filter(Q(invoice_number__icontains=q) | Q(student__student_id__icontains=q))[:5]:
-                results.append({"type": "invoice", "id": inv.id, "title": inv.invoice_number, "subtitle": f"ETB {inv.balance} outstanding", "url": f"/finance?invoice={inv.id}"})
-            for receipt in Receipt.objects.filter(student__in=students, receipt_number__icontains=q)[:5]:
-                results.append({"type": "receipt", "id": receipt.id, "title": receipt.receipt_number, "subtitle": f"ETB {receipt.amount}", "url": f"/finance?receipt={receipt.id}"})
+
+        def permission_available(permission_code):
+            if "*" not in codes and permission_code not in codes:
+                return False
+            if (
+                settings.REQUIRE_PRIVILEGED_MFA and user_authority_level(request.user) <= 3 and
+                not request.user.two_factor_enabled
+            ):
+                return False
+            try:
+                ensure_module_available(user=request.user, permission_code=permission_code)
+            except APIException:
+                return False
+            return True
+
+        if permission_available("students.view"):
+            students = Student.objects.all()
+            privileged_students = request.user.is_superuser or bool(
+                roles & {
+                    "super-administrator", "admin", "school-owner", "principal", "vice-principal", "registrar",
+                    "academic-director", "counselor", "receptionist",
+                }
+            )
+            if not privileged_students:
+                if "parent-guardian" in roles:
+                    students = students.filter(guardian_links__guardian__user=request.user)
+                elif "student" in roles:
+                    students = students.filter(user=request.user)
+                elif roles & {"teacher", "class-advisor", "department-head"}:
+                    students = students.filter(
+                        Q(enrollments__classroom__teacher_assignments__teacher__user=request.user) |
+                        Q(enrollments__classroom__advisor__user=request.user),
+                        enrollments__status="active",
+                    )
+                else:
+                    students = students.none()
+            students = students.filter(
+                Q(student_id__icontains=q) | Q(first_name__icontains=q) |
+                Q(middle_name__icontains=q) | Q(last_name__icontains=q) |
+                Q(guardian_links__guardian__phone__icontains=q),
+            ).distinct()[:8]
+            for student in students:
+                results.append({
+                    "type": "student", "id": str(student.id), "title": student.full_name,
+                    "subtitle": student.student_id,
+                    "url": f"/students?search={quote(student.student_id, safe='')}",
+                })
+
+        if permission_available("payments.view"):
+            invoices = scope_financial_queryset(
+                Invoice.objects.select_related("student"), request.user,
+            ).filter(
+                Q(invoice_number__icontains=q) | Q(student__student_id__icontains=q) |
+                Q(student__first_name__icontains=q) | Q(student__last_name__icontains=q),
+            ).distinct()[:5]
+            for invoice in invoices:
+                results.append({
+                    "type": "invoice", "id": str(invoice.id), "title": invoice.invoice_number,
+                    "subtitle": f"ETB {invoice.balance} outstanding",
+                    "url": f"/finance?invoice={invoice.id}",
+                })
+            receipts = scope_financial_queryset(
+                Receipt.objects.select_related("student"), request.user,
+            ).filter(
+                Q(receipt_number__icontains=q) | Q(student__student_id__icontains=q),
+            ).distinct()[:5]
+            for receipt in receipts:
+                results.append({
+                    "type": "receipt", "id": str(receipt.id), "title": receipt.receipt_number,
+                    "subtitle": f"ETB {receipt.amount}",
+                    "url": f"/finance?receipt={receipt.id}",
+                })
         return Response({"results": results[:15]})
 
 class HealthView(APIView):

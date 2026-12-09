@@ -106,7 +106,12 @@
     "profile": "My profile",
     "signout": "Sign out",
     "notifications": "Notifications",
-    "quickAdd": "Quick add"
+    "quickAdd": "Quick add",
+    "searchError": "Search could not be completed.",
+    "notificationError": "Notifications could not be loaded.",
+    "noNotifications": "You have no notifications.",
+    "unread": "unread",
+    "markAllRead": "Mark all read"
   },
   "dashboard": {
     "greeting": "Good morning",
@@ -189,7 +194,11 @@
     "faydaEncrypted": "Fayda ID (encrypted)",
     "cancel": "Cancel",
     "unableCreate": "Unable to create student",
-    "enrollApproved": "Enroll approved student"
+    "enrollApproved": "Enroll approved student",
+    "exporting": "Exporting…",
+    "exportReady": "Student export downloaded:",
+    "exportFailed": "The student export could not be downloaded.",
+    "loadFailed": "Student records could not be loaded."
   },
   "attendance": {
     "title": "Attendance",
@@ -289,7 +298,8 @@
     "apiReference": "API reference",
     "apiSubtitle": "Versioned REST resources protected by JWT and granular RBAC.",
     "checkHealth": "Check API health",
-    "apiFeatures": "API-first • RBAC protected • Audit logged"
+    "apiFeatures": "API-first • RBAC protected • Audit logged",
+    "close": "Close"
   },
   "onboarding": {
     "title": "Secure account setup",

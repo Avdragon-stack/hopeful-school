@@ -34,15 +34,34 @@ class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = NotificationSerializer
     permission_classes = [HasAccessPermission]
     permission_code = "notifications.view"
+    filterset_fields = ("status", "notification_type")
+    ordering = ("-created_at",)
+    ordering_fields = ("created_at", "read_at")
+
     def get_queryset(self):
-        return Notification.objects.filter(recipient=self.request.user)
-    @action(detail=True, methods=["post"])
+        return Notification.objects.filter(recipient=self.request.user).order_by("-created_at")
+
+    @action(detail=False, methods=["get"], url_path="unread-count")
+    def unread_count(self, request):
+        count = self.get_queryset().exclude(status=Notification.Status.READ).count()
+        return Response({"count": count})
+
+    @action(detail=True, methods=["post"], url_path="mark-read")
     def mark_read(self, request, pk=None):
         notification = self.get_object()
-        notification.status = Notification.Status.READ
-        notification.read_at = timezone.now()
-        notification.save(update_fields=["status", "read_at", "updated_at"])
+        if notification.status != Notification.Status.READ:
+            notification.status = Notification.Status.READ
+            notification.read_at = timezone.now()
+            notification.save(update_fields=["status", "read_at", "updated_at"])
         return Response(self.get_serializer(notification).data)
+
+    @action(detail=False, methods=["post"], url_path="mark-all-read")
+    def mark_all_read(self, request):
+        now = timezone.now()
+        updated = self.get_queryset().exclude(status=Notification.Status.READ).update(
+            status=Notification.Status.READ, read_at=now, updated_at=now,
+        )
+        return Response({"updated": updated, "unread_count": 0})
 
 class SchoolEventViewSet(AuditedModelViewSet):
     queryset = SchoolEvent.objects.all()

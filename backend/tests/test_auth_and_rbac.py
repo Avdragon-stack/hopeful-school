@@ -1,6 +1,8 @@
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 from apps.accounts.models import LoginHistory, User
+from apps.communications.models import Notification
 
 @pytest.mark.django_db
 def test_login_returns_real_jwt_and_history(client):
@@ -62,6 +64,85 @@ def test_users_cannot_create_notifications_through_read_api(client, user_factory
         "recipient": user.pk, "notification_type": "forged", "title": "Forged", "message": "Forged",
     }, format="json")
     assert response.status_code == 405
+
+
+@pytest.mark.django_db
+def test_notification_control_is_scoped_and_supports_read_actions(client, user_factory):
+    user = user_factory("notification-owner@example.com", ["notifications.view"], "notification-owner")
+    other = user_factory("notification-other@example.com", ["notifications.view"], "notification-other")
+    first = Notification.objects.create(
+        recipient=user, notification_type="account", title="Account ready",
+        message="Your account is ready.", action_url="/dashboard",
+    )
+    second = Notification.objects.create(
+        recipient=user, notification_type="security", title="Security notice", message="Review your sessions.",
+    )
+    hidden = Notification.objects.create(
+        recipient=other, notification_type="private", title="Other user", message="Must remain private.",
+    )
+    client.force_authenticate(user)
+
+    listing = client.get("/api/v1/notifications/")
+    assert listing.status_code == 200 and listing.data["count"] == 2
+    assert {row["id"] for row in listing.data["results"]} == {str(first.id), str(second.id)}
+    assert "recipient" not in listing.data["results"][0]
+    assert client.get("/api/v1/notifications/unread-count/").data == {"count": 2}
+    assert client.get(f"/api/v1/notifications/{hidden.id}/").status_code == 404
+
+    marked = client.post(f"/api/v1/notifications/{first.id}/mark-read/", {}, format="json")
+    assert marked.status_code == 200 and marked.data["status"] == "read" and marked.data["read_at"]
+    assert client.get("/api/v1/notifications/unread-count/").data == {"count": 1}
+    all_marked = client.post("/api/v1/notifications/mark-all-read/", {}, format="json")
+    assert all_marked.status_code == 200 and all_marked.data == {"updated": 1, "unread_count": 0}
+    assert Notification.objects.filter(recipient=user, status=Notification.Status.READ).count() == 2
+    hidden.refresh_from_db()
+    assert hidden.status == Notification.Status.QUEUED
+
+
+@pytest.mark.django_db
+def test_global_search_requires_domain_permission_and_returns_working_links(client, user_factory):
+    from datetime import date
+    from apps.students.models import Student
+
+    student = Student.objects.create(
+        student_id="HGA-SEARCH-26", admission_number="SEARCH-A", first_name="Searchable",
+        middle_name="M", last_name="Student", gender="female", date_of_birth=date(2010, 1, 1),
+        admission_date=date(2026, 9, 1),
+    )
+    reports_only = user_factory("reports-search@example.com", ["search.use", "reports.view"], "reports-search")
+    client.force_authenticate(reports_only)
+    denied_domain = client.get("/api/v1/search/?q=Searchable")
+    assert denied_domain.status_code == 200 and denied_domain.data["results"] == []
+
+    registrar = user_factory("registrar-search@example.com", ["search.use", "students.view"], "registrar")
+    client.force_authenticate(registrar)
+    found = client.get("/api/v1/search/?q=Searchable")
+    assert found.status_code == 200 and len(found.data["results"]) == 1
+    result = found.data["results"][0]
+    assert result["id"] == str(student.id)
+    assert result["url"] == "/students?search=HGA-SEARCH-26"
+
+
+@pytest.mark.django_db
+@override_settings(REQUIRE_PRIVILEGED_MFA=True)
+def test_global_search_does_not_bypass_privileged_mfa(client, user_factory):
+    from datetime import date
+    from apps.students.models import Student
+
+    Student.objects.create(
+        student_id="HGA-MFA-SEARCH", admission_number="MFA-SEARCH", first_name="Protected",
+        middle_name="M", last_name="Student", gender="female", date_of_birth=date(2010, 1, 1),
+        admission_date=date(2026, 9, 1),
+    )
+    principal = user_factory("principal-search@example.com", ["search.use", "students.view"], "principal")
+    role = principal.role_links.get().role
+    role.authority_level = 3
+    role.save(update_fields=["authority_level"])
+    client.force_authenticate(principal)
+    assert client.get("/api/v1/search/?q=Protected").data["results"] == []
+    principal.two_factor_enabled = True
+    principal.save(update_fields=["two_factor_enabled"])
+    assert len(client.get("/api/v1/search/?q=Protected").data["results"]) == 1
 
 
 @pytest.mark.django_db

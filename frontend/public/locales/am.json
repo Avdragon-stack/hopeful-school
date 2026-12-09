@@ -106,7 +106,12 @@
     "profile": "የእኔ መለያ",
     "signout": "ውጣ",
     "notifications": "ማሳወቂያዎች",
-    "quickAdd": "አዲስ ጨምር"
+    "quickAdd": "አዲስ ጨምር",
+    "searchError": "ፍለጋውን ማጠናቀቅ አልተቻለም።",
+    "notificationError": "ማሳወቂያዎችን መጫን አልተቻለም።",
+    "noNotifications": "ምንም ማሳወቂያ የለዎትም።",
+    "unread": "ያልተነበበ",
+    "markAllRead": "ሁሉንም እንደተነበበ ምልክት አድርግ"
   },
   "dashboard": {
     "greeting": "እንደምን አደሩ",
@@ -189,7 +194,11 @@
     "faydaEncrypted": "ፋይዳ መለያ (የተመሰጠረ)",
     "cancel": "ይቅር",
     "unableCreate": "ተማሪ መፍጠር አልተቻለም",
-    "enrollApproved": "የጸደቀ ተማሪ መዝግብ"
+    "enrollApproved": "የጸደቀ ተማሪ መዝግብ",
+    "exporting": "በመላክ ላይ…",
+    "exportReady": "የተማሪዎች ውሂብ ወርዷል፦",
+    "exportFailed": "የተማሪዎችን ውሂብ ማውረድ አልተቻለም።",
+    "loadFailed": "የተማሪ መዝገቦችን መጫን አልተቻለም።"
   },
   "attendance": {
     "title": "መገኘት",
@@ -289,7 +298,8 @@
     "apiReference": "የAPI ማጣቀሻ",
     "apiSubtitle": "በJWT እና በዝርዝር ፈቃድ የተጠበቁ የREST አገልግሎቶች።",
     "checkHealth": "የAPI ጤንነት አረጋግጥ",
-    "apiFeatures": "API-ቅድሚያ • የሚና ፈቃድ • ኦዲት"
+    "apiFeatures": "API-ቅድሚያ • የሚና ፈቃድ • ኦዲት",
+    "close": "ዝጋ"
   },
   "onboarding": {
     "title": "የተጠበቀ መለያ ማዘጋጃ",

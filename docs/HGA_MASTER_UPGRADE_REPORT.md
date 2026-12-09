@@ -109,6 +109,12 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - Lost-card replacement requires a reason, replaces the active card atomically, rotates the QR token, and preserves replacement lineage.
 - Immutable card history records issue, print, replacement, and revocation events.
 
+### Phase F — Operational controls
+
+- Global search now works on desktop and mobile, links to usable filtered student/finance views, and independently enforces domain permissions, module state, MFA, and object scope.
+- Notifications now load from the authenticated recipient's records, display a real unread count, and support individual and bulk read actions without exposing delivery-provider internals.
+- Student export now downloads a UTF-8 CSV of the caller's currently scoped/search-matched records, excludes protected identifiers, respects contact visibility, and neutralizes spreadsheet formulas.
+
 ## 4. Database changes
 
 ### Accounts
@@ -165,6 +171,7 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - `.env.example`
 - `backend/apps/accounts/{models,permissions,serializers,views}.py`
 - `backend/apps/core/{models,serializers,urls,views}.py`
+- `backend/apps/communications/{serializers,views}.py`
 - `backend/apps/core/management/commands/seed_demo.py`
 - `backend/apps/identity/{models,serializers,services,views}.py`
 - `backend/apps/students/{models,serializers,views}.py`
@@ -172,9 +179,9 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - `backend/requirements.txt`
 - backend regression tests
 - `frontend/proxy.ts`
-- `frontend/components/Sidebar.tsx`
+- `frontend/components/{Sidebar,Topbar}.tsx`
 - `frontend/lib/api.ts`
-- portal dashboard, Student, and digital-ID pages
+- portal dashboard, Student, finance, and digital-ID pages
 - `frontend/public/locales/{en,am}.json`
 
 ## 7. Security considerations
@@ -188,13 +195,15 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - Privileged role changes are authority-checked, audited, and represented in immutable security events.
 - Protected photos remain encrypted at rest and are decrypted only inside authorized response/PDF generation paths.
 - Digital ID QR codes do not expose names, Student IDs, photos, or academic placement.
+- Search and export use the same object-scoped student/finance query boundaries as the underlying APIs; CSV responses are private/no-store and formula-safe.
+- Notifications are recipient-scoped, and notification action URLs are accepted by the frontend only as same-site paths.
 - Payment balances still change only after the existing signed webhook and provider-reconfirmation workflow; Awash, Telebirr, CBE Birr, and optional Chapa remain credential-gated.
 - The demo seed command is blocked outside DEBUG mode and requires an explicit password of at least 14 characters; preview demo accounts must never be copied into production.
 - Production still requires HTTPS, secure cookies, HSTS, explicit allowed hosts/origins, a unique Django secret, a Fernet data key, production-grade liveness, SMTP, and real provider credentials.
 
 ## 8. Validation results
 
-- Backend tests: **42 passed** after focused owner-lock, MFA, public isolation/workflow, activation invalidation, annual reset, rollback, SQLite concurrency, ID non-reuse, card PDF, replacement-history, and production demo-seed guard coverage.
+- Backend tests: **47 passed** after focused owner-lock, MFA, public isolation/workflow, activation invalidation, annual reset, rollback, SQLite concurrency, ID non-reuse, card PDF, replacement-history, production demo-seed guards, scoped search, recipient-only notifications, and read-only CSV export coverage.
 - Django system check: passed.
 - Django deployment check with production-like HTTPS/security settings: passed with zero issues.
 - Migration drift check: no changes detected.
@@ -209,7 +218,7 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - `pip-audit`: no known vulnerabilities.
 - `npm audit --omit=dev`: zero vulnerabilities.
 - `git diff --check`: passed.
-- Runtime smoke: API health, public configuration, and `/apply` returned successfully.
+- Runtime smoke: API health, public configuration, `/apply`, authenticated search, notification listing/unread count, and scoped CSV export returned successfully; the persistent database checksum was unchanged across the authenticated control tests.
 
 ## 9. Remaining deployment tasks and external limitations
 

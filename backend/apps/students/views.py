@@ -1,10 +1,11 @@
+import csv
 from pathlib import Path
 
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
-from django.http import FileResponse, Http404
+from django.db.models import OuterRef, Q, Subquery, Value
+from django.http import FileResponse, Http404, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
@@ -30,7 +31,7 @@ from .admission_services import (
 from .models import (
     AdmissionApplication, AdmissionConfiguration, AdmissionDocumentRequirement, AdmissionGradeOption,
     ApplicationDocument, Enrollment, Guardian, IdentityVerification, Student, StudentDocument,
-    StudentIDHistory,
+    StudentGuardian, StudentIDHistory,
 )
 from .serializers import (
     AdmissionApplicationSerializer, AdmissionConfigurationSerializer, AdmissionDecisionSerializer,
@@ -290,6 +291,19 @@ def role_codes(user):
     return user_role_codes(user)
 
 
+def _csv_cell(value):
+    """Neutralize spreadsheet formulas while preserving readable export values."""
+    text = "" if value is None else str(value)
+    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{text}"
+    return text
+
+
+class _CSVBuffer:
+    def write(self, value):
+        return value
+
+
 def document_queryset_for(user):
     qs = StudentDocument.objects.select_related("student")
     roles = role_codes(user)
@@ -314,7 +328,7 @@ class StudentViewSet(AuditedModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         roles = role_codes(self.request.user)
-        if self.request.user.is_superuser or roles & {"super-administrator", "school-owner", "principal", "vice-principal", "registrar", "academic-director", "counselor", "receptionist"}:
+        if self.request.user.is_superuser or roles & {"super-administrator", "admin", "school-owner", "principal", "vice-principal", "registrar", "academic-director", "counselor", "receptionist"}:
             return qs
         if "student" in roles:
             return qs.filter(user=self.request.user)
@@ -327,6 +341,50 @@ class StudentViewSet(AuditedModelViewSet):
                 enrollments__status="active",
             ).distinct()
         return qs.none()
+
+    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
+    @action(detail=False, methods=["get"], permission_code="students.view")
+    def export(self, request):
+        """Export only the students visible to the caller; never include protected identifiers."""
+        active_class = Enrollment.objects.filter(
+            student_id=OuterRef("pk"), status=Enrollment.Status.ACTIVE,
+        ).order_by("-enrollment_date", "-created_at").values("classroom__name")[:1]
+        primary_guardian = StudentGuardian.objects.filter(student_id=OuterRef("pk")).order_by(
+            "-is_primary", "created_at",
+        ).values("guardian__phone")[:1]
+        roles = role_codes(request.user)
+        may_view_contacts = request.user.is_superuser or bool(roles & {
+            "super-administrator", "admin", "school-owner", "principal", "vice-principal",
+            "registrar", "student", "parent-guardian",
+        })
+        guardian_expression = Subquery(primary_guardian) if may_view_contacts else Value("")
+        rows = self.filter_queryset(self.get_queryset()).annotate(
+            export_current_class=Subquery(active_class),
+            export_guardian_phone=guardian_expression,
+        ).values_list(
+            "student_id", "first_name", "middle_name", "last_name", "gender",
+            "export_current_class", "export_guardian_phone", "status", "admission_date",
+        ).order_by("first_name", "middle_name", "last_name", "student_id")
+        writer = csv.writer(_CSVBuffer())
+
+        def stream_rows():
+            yield "\ufeff" + writer.writerow([
+                "Student ID", "Full name", "Gender", "Grade and section",
+                "Guardian contact", "Status", "Admission date",
+            ])
+            for student_id, first, middle, last, gender, classroom, guardian, student_status, admitted in rows.iterator(chunk_size=500):
+                full_name = " ".join(filter(None, (first, middle, last)))
+                yield writer.writerow(map(_csv_cell, (
+                    student_id, full_name, gender, classroom, guardian,
+                    student_status, admitted.isoformat() if admitted else "",
+                )))
+
+        response = StreamingHttpResponse(stream_rows(), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="hga-students-{timezone.localdate():%Y-%m-%d}.csv"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
 
 class GuardianViewSet(AuditedModelViewSet):
     queryset = Guardian.objects.all()
