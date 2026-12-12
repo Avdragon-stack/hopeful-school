@@ -27,12 +27,15 @@ services:
       context: ./frontend
       args:
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-Hopeful Generation Academy}
+        NEXT_PUBLIC_SITE_URL: ${FRONTEND_URL:?Set FRONTEND_URL in .env}
         NEXT_PUBLIC_DEMO_MODE: ${NEXT_PUBLIC_DEMO_MODE:-false}
+        GOOGLE_SITE_VERIFICATION: ${GOOGLE_SITE_VERIFICATION:-}
     restart: unless-stopped
     environment:
       BACKEND_URL: http://backend:8000
       APP_ORIGIN: ${FRONTEND_URL:?Set FRONTEND_URL in .env}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_SITE_VERIFICATION: ${GOOGLE_SITE_VERIFICATION:-}
       TRUST_PROXY_HEADERS: "true"
     depends_on: [backend]
   nginx:

@@ -1,11 +1,17 @@
 {
+  "id": "/",
   "name": "Hopeful Generation Academy",
   "short_name": "HGA",
-  "description": "Secure school identity, fees and management portal",
+  "description": "Secure Grades 9–12 admissions and school portal for Hopeful Generation Academy",
+  "lang": "en",
+  "dir": "ltr",
   "start_url": "/dashboard",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#F4F7FB",
-  "theme_color": "#173F73",
+  "theme_color": "#123C32",
+  "categories": ["education", "productivity"],
   "icons": [
     {
       "src": "/branding/hga-crest-192.png",

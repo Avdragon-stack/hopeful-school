@@ -115,6 +115,14 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - Notifications now load from the authenticated recipient's records, display a real unread count, and support individual and bulk read actions without exposing delivery-provider internals.
 - Student export now downloads a UTF-8 CSV of the caller's currently scoped/search-matched records, excludes protected identifiers, respects contact visibility, and neutralizes spreadsheet formulas.
 
+### Phase G — Public-site SEO
+
+- Indexable admission metadata now includes a canonical URL, focused description and keywords, Open Graph and Twitter social-card metadata, and a generated 1200 × 630 social image.
+- Dynamic `robots.txt` and `sitemap.xml` publish only the public admission entry point while excluding authenticated, account, API, and sensitive workflow routes.
+- School portal layouts and private routes carry `noindex`, `nofollow`, and `noarchive` directives.
+- The admission page publishes schema.org `EducationalOrganization`, `WebSite`, and `WebPage` structured data without applicant or student data.
+- Production canonical origins and optional Google Search Console verification are deployment-configurable through `NEXT_PUBLIC_SITE_URL` and `GOOGLE_SITE_VERIFICATION`.
+
 ## 4. Database changes
 
 ### Accounts
@@ -164,6 +172,8 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - `frontend/app/student-activation/*`
 - `frontend/app/(portal)/admissions/page.tsx`
 - `frontend/app/(portal)/control-center/page.tsx`
+- `frontend/app/robots.ts`, `frontend/app/sitemap.ts`, `frontend/app/opengraph-image.tsx`, and public-route metadata layouts
+- `docs/SEO_DEPLOYMENT.md`
 - this report
 
 ## 6. Main files modified
@@ -213,12 +223,12 @@ Existing student records were not renamed. All 48 existing `SH-2026-*` IDs remai
 - Fresh demo seed: passed; generated `HGA-0001-26` through `HGA-0048-26`, counter 48, four grade options, and three required documents.
 - Frontend ESLint: passed with zero warnings.
 - Frontend TypeScript: passed.
-- Frontend production build: passed; 29 routes generated.
+- Frontend production build: passed; 30 static pages generated, plus dynamic `robots.txt` and `sitemap.xml` metadata routes.
 - Bandit: passed with no findings.
 - `pip-audit`: no known vulnerabilities.
 - `npm audit --omit=dev`: zero vulnerabilities.
 - `git diff --check`: passed.
-- Runtime smoke: API health, public configuration, `/apply`, authenticated search, notification listing/unread count, and scoped CSV export returned successfully; the persistent database checksum was unchanged across the authenticated control tests.
+- Runtime smoke: API health, public configuration, `/apply`, authenticated search, notification listing/unread count, scoped CSV export, admission metadata/JSON-LD, `robots.txt`, `sitemap.xml`, and private-route `X-Robots-Tag` returned successfully; the persistent database checksum was unchanged across authenticated control tests.
 
 ## 9. Remaining deployment tasks and external limitations
 
