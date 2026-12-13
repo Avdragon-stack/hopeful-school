@@ -1,0 +1,29 @@
+{
+  "id": "/",
+  "name": "Hopeful Generation Academy",
+  "short_name": "HGA",
+  "description": "Secure Grades 9–12 admissions and school portal for Hopeful Generation Academy",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F4F7FB",
+  "theme_color": "#123C32",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/branding/hga-crest-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/branding/hga-crest-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

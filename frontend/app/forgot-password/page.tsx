@@ -1,0 +1,7 @@
+"use client";
+import Link from "next/link";
+import {FormEvent,useState} from "react";
+import {CheckCircle2,KeyRound} from "lucide-react";
+import {AuthCard} from "@/components/AuthCard";
+import {useI18n} from "@/lib/i18n";
+export default function ForgotPasswordPage(){const {t}=useI18n();const [sent,setSent]=useState(false),[loading,setLoading]=useState(false);async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();setLoading(true);const form=new FormData(e.currentTarget);await fetch("/api/backend/auth/password/reset/request",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:form.get("email")})}).catch(()=>null);setSent(true);setLoading(false)}return <AuthCard><div className="grid h-11 w-11 place-items-center rounded-2xl bg-forest-50 text-forest-700"><KeyRound size={20}/></div><h1 className="mt-4 text-2xl font-bold">{t("auth.resetTitle")}</h1><p className="mt-1.5 text-sm text-slate-500">{t("auth.resetSubtitle")}</p>{sent?<div className="mt-6 flex gap-2 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-700"><CheckCircle2 size={18}/>{t("auth.resetSent")}</div>:<form onSubmit={submit} className="mt-6 space-y-4"><input name="email" required type="email" autoComplete="email" className="input h-12" placeholder={t("auth.email")}/><button disabled={loading} className="btn-primary h-12 w-full">{loading?t("common.loading"):t("auth.sendReset")}</button></form>}<Link href="/login" className="mt-5 block text-center text-xs font-bold text-forest-700 dark:text-forest-100">{t("auth.backToSignIn")}</Link></AuthCard>}
